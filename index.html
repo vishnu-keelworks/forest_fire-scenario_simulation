@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Forest Fire — Scenario-Based Simulation</title>
+  <style>
+    :root{
+      --bg:#0b1020; --card:#0f1724; --accent:#57c79a; --muted:#9aa4b2;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;color:#e6eef6;background:linear-gradient(180deg,#071021 0%, #07182a 100%);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+    .wrap{width:980px;max-width:100%;display:grid;grid-template-columns:1fr 320px;gap:20px}
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));padding:18px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6);}
+    header{display:flex;gap:12px;align-items:center;margin-bottom:8px}
+    header h1{font-size:16px;margin:0}
+    header p{margin:0;color:var(--muted);font-size:13px}
+    canvas{display:block;width:100%;height:640px;background:#0a1220;border-radius:8px}
+    .controls{display:flex;flex-direction:column;gap:12px}
+    label{font-size:13px;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
+    .row{display:flex;gap:8px}
+    input[type=range]{width:100%}
+    button{background:var(--accent);border:0;padding:8px 12px;border-radius:8px;color:#042021;cursor:pointer;font-weight:600}
+    button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted)}
+    .small{font-size:12px;padding:6px 8px;border-radius:6px}
+    .legend{display:flex;gap:8px;align-items:center}
+    .dot{width:14px;height:14px;border-radius:3px}
+    .dot.empty{background:#0b1b2a}
+    .dot.tree{background:#1f8a3a}
+    .dot.fire{background:#ff6b45}
+    footer{font-size:12px;color:var(--muted);margin-top:8px}
+    @media (max-width:880px){.wrap{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <div>
+          <h1>Forest Fire — Scenario Simulation</h1>
+          <p>Cellular automaton: empty &middot; tree &middot; burning. Click the grid to plant a tree or ignite a cell.</p>
+        </div>
+      </header>
+
+      <canvas id="grid"></canvas>
+
+      <footer>
+        Tip: lower the lightning chance for steady forests, increase tree growth to see dense forests form.
+      </footer>
+    </div>
+
+    <aside class="card controls">
+      <div>
+        <label>Grid size: <span id="sizeLabel">80</span> × <span id="sizeLabelY">48</span></label>
+        <input id="gridSize" type="range" min="20" max="160" value="80">
+      </div>
+
+      <div>
+        <label>Tree growth probability (p): <span id="pVal">0.01</span></label>
+        <input id="p" type="range" min="0" max="0.2" step="0.005" value="0.01">
+      </div>
+
+      <div>
+        <label>Lightning (spontaneous fire) probability (f): <span id="fVal">0.0005</span></label>
+        <input id="f" type="range" min="0" max="0.01" step="0.0005" value="0.0005">
+      </div>
+
+      <div>
+        <label>Tick speed (ms): <span id="speedVal">100</span></label>
+        <input id="speed" type="range" min="20" max="1000" step="10" value="100">
+      </div>
+
+      <div class="row">
+        <button id="start">Start</button>
+        <button id="pause" class="ghost">Pause</button>
+        <button id="step" class="small ghost">Step</button>
+      </div>
+
+      <div class="row">
+        <button id="reset" class="small ghost">Reset</button>
+        <button id="randomize" class="small">Randomize</button>
+      </div>
+
+      <div class="legend" style="margin-top:8px">
+        <div class="dot empty" title="Empty"></div><div class="small">Empty</div>
+        <div class="dot tree" title="Tree"></div><div class="small">Tree</div>
+        <div class="dot fire" title="Burning"></div><div class="small">Burning</div>
+      </div>
+
+      <div style="margin-top:6px;font-size:13px;color:var(--muted)">
+        Click canvas: left-click to plant tree, right-click to ignite.
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // Forest Fire CA (single-file project)
+    const canvas = document.getElementById('grid');
+    const ctx = canvas.getContext('2d');
+
+    // Controls
+    const gridSize = document.getElementById('gridSize');
+    const pSlider = document.getElementById('p');
+    const fSlider = document.getElementById('f');
+    const speed = document.getElementById('speed');
+    const startBtn = document.getElementById('start');
+    const pauseBtn = document.getElementById('pause');
+    const resetBtn = document.getElementById('reset');
+    const randomBtn = document.getElementById('randomize');
+    const stepBtn = document.getElementById('step');
+    const pVal = document.getElementById('pVal');
+    const fVal = document.getElementById('fVal');
+    const speedVal = document.getElementById('speedVal');
+    const sizeLabel = document.getElementById('sizeLabel');
+    const sizeLabelY = document.getElementById('sizeLabelY');
+
+    let cols = parseInt(gridSize.value);
+    let rows = Math.round(cols * 0.6);
+    sizeLabel.textContent = cols;
+    sizeLabelY.textContent = rows;
+
+    let cellSize = 8;
+
+    function resize() {
+      cols = parseInt(gridSize.value);
+      rows = Math.round(cols * 0.6);
+      sizeLabel.textContent = cols;
+      sizeLabelY.textContent = rows;
+      canvas.width = cols * cellSize;
+      canvas.height = rows * cellSize;
+      canvas.style.height = (rows * cellSize) + 'px';
+      canvas.style.width = '100%';
+      resetGrid(false);
+      draw();
+    }
+
+    gridSize.addEventListener('input', resize);
+
+    // States: 0 empty, 1 tree, 2 burning
+    let grid = [];
+    let running = false;
+    let timer = null;
+
+    function createGrid() {
+      grid = new Array(rows);
+      for (let y = 0; y < rows; y++) {
+        grid[y] = new Array(cols).fill(0);
+      }
+    }
+
+    function randomizeGrid() {
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const r = Math.random();
+          grid[y][x] = r < 0.55 ? 1 : 0; // ~55% tree
+        }
+      }
+      draw();
+    }
+
+    function resetGrid(clear=true) {
+      createGrid();
+      if (!clear) randomizeGrid();
+    }
+
+    function step() {
+      const p = parseFloat(pSlider.value);
+      const f = parseFloat(fSlider.value);
+      const newGrid = new Array(rows).fill(0).map(()=>new Array(cols).fill(0));
+      for (let y = 0; y < rows; y++){
+        for (let x = 0; x < cols; x++){
+          const s = grid[y][x];
+          if (s === 2){
+            // burning -> becomes empty
+            newGrid[y][x] = 0;
+          } else if (s === 1){
+            // tree: if any neighbor burning -> burning
+            const neighbors = getNeighbors(x,y);
+            const burningNeighbor = neighbors.some(([nx,ny]) => grid[ny][nx] === 2);
+            if (burningNeighbor) newGrid[y][x] = 2;
+            else if (Math.random() < f) newGrid[y][x] = 2; // lightning
+            else newGrid[y][x] = 1; // stays tree
+          } else {
+            // empty: a tree may grow with prob p
+            newGrid[y][x] = Math.random() < p ? 1 : 0;
+          }
+        }
+      }
+      grid = newGrid;
+      draw();
+    }
+
+    function getNeighbors(x,y){
+      const n = [];
+      for (let dy=-1; dy<=1; dy++){
+        for (let dx=-1; dx<=1; dx++){
+          if (dx===0 && dy===0) continue;
+          const nx = x+dx, ny = y+dy;
+          if (nx>=0 && nx<cols && ny>=0 && ny<rows) n.push([nx,ny]);
+        }
+      }
+      return n;
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      for (let y=0;y<rows;y++){
+        for (let x=0;x<cols;x++){
+          const s = grid[y][x];
+          if (s===0) ctx.fillStyle = '#07232f';
+          else if (s===1) ctx.fillStyle = '#1e8a39';
+          else ctx.fillStyle = '#ff6b45';
+          ctx.fillRect(x*cellSize, y*cellSize, cellSize-1, cellSize-1);
+        }
+      }
+    }
+
+    // Controls wiring
+    pSlider.addEventListener('input', ()=>{pVal.textContent = parseFloat(pSlider.value).toFixed(3)});
+    fSlider.addEventListener('input', ()=>{fVal.textContent = parseFloat(fSlider.value).toFixed(4)});
+    speed.addEventListener('input', ()=>{speedVal.textContent = speed.value; if (running) restartTimer();});
+
+    startBtn.addEventListener('click', ()=>{ if (!running){ running=true; restartTimer(); }});
+    pauseBtn.addEventListener('click', ()=>{ running=false; clearInterval(timer); });
+    stepBtn.addEventListener('click', ()=>{ step(); });
+    resetBtn.addEventListener('click', ()=>{ running=false; clearInterval(timer); resetGrid(true); draw(); });
+    randomBtn.addEventListener('click', ()=>{ resetGrid(false); });
+
+    function restartTimer(){ clearInterval(timer); timer = setInterval(step, parseInt(speed.value)); }
+
+    // Mouse interaction: left click plant tree, right click ignite
+    canvas.addEventListener('contextmenu', e=>e.preventDefault());
+    canvas.addEventListener('pointerdown', e=>{
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.floor((e.clientX-rect.left) / cellSize);
+      const y = Math.floor((e.clientY-rect.top) / cellSize);
+      if (x<0||y<0||x>=cols||y>=rows) return;
+      if (e.button === 2) grid[y][x] = 2; else grid[y][x] = 1;
+      draw();
+    });
+
+    // initialize
+    resize();
+    pVal.textContent = parseFloat(pSlider.value).toFixed(3);
+    fVal.textContent = parseFloat(fSlider.value).toFixed(4);
+    speedVal.textContent = speed.value;
+
+    // Seed with a few trees
+    (function seed(){
+      for (let y=0;y<rows;y++) for (let x=0;x<cols;x++) grid[y][x] = Math.random()<0.45?1:0;
+      // ignite a small patch
+      for (let i=0;i<6;i++){
+        const rx = Math.floor(Math.random()*cols);
+        const ry = Math.floor(Math.random()*rows);
+        grid[ry][rx]=2;
+      }
+      draw();
+    })();
+
+  </script>
+</body>
+</html>
